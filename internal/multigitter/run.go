@@ -232,6 +232,15 @@ func (r *Runner) runSingleRepo(ctx context.Context, repo scm.Repository) (scm.Pu
 		return nil, err
 	}
 
+	// Avoid running the script if its changes would be thrown away anyway
+	existingPR, err := r.pullRequestToSkip(ctx, repo, sourceController)
+	if err != nil {
+		return nil, err
+	} else if existingPR != nil {
+		log.Info("Skip running the script since the branch already exists and a pull request is already open")
+		return existingPR, errBranchExist
+	}
+
 	// Change the branch to the feature branch
 	if !r.SkipPullRequest {
 		err = sourceController.ChangeBranch(r.FeatureBranch)
@@ -416,6 +425,24 @@ func (r *Runner) featureBranchExist(ctx context.Context, repo scm.Repository, re
 		return vcs.FeatureBranchExist(ctx, repo, r.FeatureBranch)
 	}
 	return sourceController.BranchExist(remoteName, r.FeatureBranch)
+}
+
+// pullRequestToSkip returns the already open pull request if the result of the script would never be used because of it.
+// If the branch exists without an open pull request, nil is returned since the script is still needed to create the pull request.
+func (r *Runner) pullRequestToSkip(ctx context.Context, repo scm.Repository, sourceController Git) (scm.PullRequest, error) {
+	// With a fork, the branch can only be checked once the fork has been created
+	if r.ConflictStrategy != ConflictStrategySkip || r.SkipPullRequest || r.PushOnly || r.DryRun || r.Fork {
+		return nil, nil
+	}
+
+	featureBranchExist, err := r.featureBranchExist(ctx, repo, "origin", sourceController)
+	if err != nil {
+		return nil, errors.Wrap(err, "could not verify if branch already exists")
+	} else if !featureBranchExist {
+		return nil, nil
+	}
+
+	return r.VersionController.GetOpenPullRequest(ctx, repo, r.FeatureBranch)
 }
 
 func (r *Runner) remoteReference(baseBranch string, featureBranch string) string {

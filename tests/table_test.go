@@ -76,6 +76,7 @@ func TestTable(t *testing.T) {
 	assert.NoError(t, err)
 
 	changerBinaryPath := normalizePath(filepath.Join(workingDir, changerBinaryPath))
+	printerBinaryPath := normalizePath(filepath.Join(workingDir, printerBinaryPath))
 	manualCommitterBinaryPath := normalizePath(filepath.Join(workingDir, manualCommitterBinaryPath))
 
 	tests := []struct {
@@ -560,6 +561,52 @@ func TestTable(t *testing.T) {
   owner/already-existing-branch-and-pr #10
 Repositories with a successful run:
   owner/should-change #2
+`, runData.out)
+			},
+		},
+
+		{
+			name: "existing head branch and pull request does not run the script",
+			vcCreate: func(t *testing.T) *vcmock.VersionController {
+				repoExistingPR := createRepo(t, "owner", "already-existing-branch-and-pr", "i like apples")
+				changeBranch(t, repoExistingPR.Path, "custom-branch-name", true)
+				changeTestFile(t, repoExistingPR.Path, "i like bananas", "test change")
+				changeBranch(t, repoExistingPR.Path, "master", false)
+
+				return &vcmock.VersionController{
+					Repositories: []vcmock.Repository{
+						repoExistingPR,
+						createRepo(t, "owner", "should-run", "i like oranges"),
+					},
+					PullRequests: []vcmock.PullRequest{
+						{
+							PRStatus:   scm.PullRequestStatusPending,
+							PRNumber:   10,
+							Repository: repoExistingPR,
+							NewPullRequest: scm.NewPullRequest{
+								Head: "custom-branch-name",
+							},
+						},
+					},
+				}
+			},
+			args: []string{
+				"run",
+				"--author-name", "Test Author",
+				"--author-email", "test@example.com",
+				"-B", "custom-branch-name",
+				"-m", "custom message",
+				printerBinaryPath,
+			},
+			verify: func(t *testing.T, vcMock *vcmock.VersionController, runData runData) {
+				require.Len(t, vcMock.PullRequests, 1)
+				assert.NotContains(t, runData.logOut, "Script output: i like apples")
+
+				// The script never makes any changes, so a repository where it was run is reported as unchanged
+				assert.Equal(t, `No data was changed:
+  owner/should-run
+The new branch already exists:
+  owner/already-existing-branch-and-pr #10
 `, runData.out)
 			},
 		},
