@@ -219,7 +219,9 @@ func (g *Git) getChangesBetweenCommits(fromHash, toHash string) (git.Changes, er
 	commitMessage = strings.TrimRight(commitMessage, "\n")
 
 	// Get the list of files changed
-	cmd = exec.Command("git", "diff", "--name-status", fromHash, toHash)
+	// -z gives NUL separated, unquoted paths so names with spaces or non-ASCII
+	// characters are handled. --no-renames reports a rename as a delete and an add.
+	cmd = exec.Command("git", "diff", "--name-status", "--no-renames", "-z", fromHash, toHash)
 	diffOutput, err := g.run(cmd)
 	if err != nil {
 		return git.Changes{}, errors.WithMessage(err, "could not get diff")
@@ -228,16 +230,13 @@ func (g *Git) getChangesBetweenCommits(fromHash, toHash string) (git.Changes, er
 	additions := map[string][]byte{}
 	deletions := []string{}
 
-	for _, line := range strings.Split(strings.TrimSpace(diffOutput), "\n") {
-		if line == "" {
+	fields := strings.Split(diffOutput, "\x00")
+	for i := 0; i+1 < len(fields); i += 2 {
+		status := strings.TrimSpace(fields[i])
+		filePath := fields[i+1]
+		if status == "" || filePath == "" {
 			continue
 		}
-		parts := strings.Fields(line)
-		if len(parts) < 2 {
-			continue
-		}
-		status := parts[0]
-		filePath := parts[1]
 
 		switch status {
 		case "A", "M": // Added or Modified
