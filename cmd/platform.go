@@ -38,6 +38,7 @@ func configurePlatform(cmd *cobra.Command) {
 	flags.StringSliceP("repo", "R", nil, "The name, including owner of a GitHub repository in the format \"ownerName/repoName\".")
 	flags.StringP("repo-search", "", "", "Use a repository search to find repositories to target (GitHub only). Forks are NOT included by default, use `fork:true` to include them. See the GitHub documentation for full syntax: https://docs.github.com/en/search-github/searching-on-github/searching-for-repositories.")
 	flags.StringP("code-search", "", "", "Use a code search to find a set of repositories to target (GitHub only). Repeated results from a given repository will be ignored, forks are NOT included by default (use `fork:true` to include them). See the GitHub documentation for full syntax: https://docs.github.com/en/search-github/searching-on-github/searching-code.")
+	flags.StringArray("repo-property", nil, "Filter GitHub repositories by custom property in the form name=value. Repeat to require all filters. Multi-select properties match any selected value.")
 	flags.StringSliceP("topic", "", nil, "The topic of a GitHub/GitLab/Gitea repository. All repositories having at least one matching topic are targeted.")
 	flags.StringSliceP("project", "P", nil, "The name, including owner of a GitLab project in the format \"ownerName/repoName\".")
 	flags.BoolP("include-subgroups", "", false, "Include GitLab subgroups when using the --group flag.")
@@ -112,9 +113,13 @@ func getVersionController(flag *flag.FlagSet, verifyFlags bool, readOnly bool) (
 		return OverrideVersionController, nil
 	}
 
+	const githubPlatform = "github"
 	platform, _ := flag.GetString("platform")
+	if flag.Changed("repo-property") && platform != githubPlatform {
+		return nil, errors.New("--repo-property is only supported on GitHub")
+	}
 	switch platform {
-	case "github":
+	case githubPlatform:
 		return createGithubClient(flag, verifyFlags, readOnly)
 	case "gitlab":
 		return createGitlabClient(flag, verifyFlags)
@@ -143,6 +148,21 @@ func createGithubClient(flag *flag.FlagSet, verifyFlags bool, readOnly bool) (mu
 	forkOwner, _ := flag.GetString("fork-owner")
 	sshAuth, _ := flag.GetBool("ssh-auth")
 	skipForks, _ := flag.GetBool("skip-forks")
+
+	var properties []github.PropertyFilter
+	if flag.Changed("repo-property") {
+		filters, err := flag.GetStringArray("repo-property")
+		if err != nil || len(filters) == 0 {
+			return nil, errors.New("--repo-property requires a name=value pair")
+		}
+		for _, filter := range filters {
+			name, value, ok := strings.Cut(filter, "=")
+			if !ok || strings.TrimSpace(name) == "" || strings.TrimSpace(value) == "" {
+				return nil, fmt.Errorf("invalid --repo-property %q: expected name=value", filter)
+			}
+			properties = append(properties, github.PropertyFilter{Name: name, Value: value})
+		}
+	}
 
 	if verifyFlags && len(orgs) == 0 && len(users) == 0 && len(repos) == 0 && repoSearch == "" && codeSearch == "" {
 		return nil, errors.New("no organization, user, repo, repo-search or code-search set")
@@ -191,6 +211,7 @@ func createGithubClient(flag *flag.FlagSet, verifyFlags bool, readOnly bool) (mu
 			Users:            users,
 			Repositories:     repoRefs,
 			RepositorySearch: repoSearch,
+			Properties:       properties,
 			Topics:           topics,
 			SkipForks:        skipForks,
 		},

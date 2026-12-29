@@ -113,6 +113,7 @@ type RepositoryListing struct {
 	Repositories     []RepositoryReference
 	RepositorySearch string
 	CodeSearch       string
+	Properties       []PropertyFilter
 	Topics           []string
 	SkipForks        bool
 }
@@ -243,6 +244,16 @@ func (g *Github) getRepositories(ctx context.Context) ([]*github.Repository, err
 	for _, repo := range repoMap {
 		if repo.GetArchived() || repo.GetDisabled() {
 			continue
+		}
+		if len(g.Properties) > 0 {
+			matches, err := g.matchesProperties(ctx, repo)
+			if err != nil {
+				return nil, errors.Wrapf(err, "could not get custom properties for %s", repo.GetFullName())
+			}
+			if !matches {
+				log.WithField("repo", repo.GetFullName()).Debug("Skipping repository since it does not match custom properties")
+				continue
+			}
 		}
 		allRepos = append(allRepos, repo)
 	}
@@ -663,6 +674,10 @@ func (g *Github) GetPullRequests(ctx context.Context, branchName string) ([]scm.
 	repos, err := g.getRepositories(ctx)
 	if err != nil {
 		return nil, err
+	}
+
+	if len(repos) == 0 {
+		return nil, nil
 	}
 
 	// github limits the amount of data which can be handled by the graphql api
