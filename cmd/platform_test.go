@@ -3,6 +3,7 @@ package cmd
 import (
 	"testing"
 
+	"github.com/lindell/multi-gitter/internal/scm/github"
 	"github.com/spf13/pflag"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -121,5 +122,37 @@ func TestCreateGerritClientValidation(t *testing.T) {
 				assert.NotNil(t, vc)
 			}
 		})
+	}
+}
+
+const repoPropertyFlag = "--repo-property"
+
+func TestRepositoryPropertyFlags(t *testing.T) {
+	flags := PrintCmd().Flags()
+	require.NoError(t, flags.Parse([]string{
+		"--org", "example", "--token", "test",
+		repoPropertyFlag, "environment=production",
+		repoPropertyFlag, "label=a,b=c",
+	}))
+	vc, err := getVersionController(flags, true, true)
+	require.NoError(t, err)
+	assert.Equal(t, []github.PropertyFilter{
+		{Name: "environment", Value: "production"},
+		{Name: "label", Value: "a,b=c"},
+	}, vc.(*github.Github).Properties)
+}
+
+func TestInvalidRepositoryPropertyFlags(t *testing.T) {
+	for _, args := range [][]string{
+		{repoPropertyFlag, "environment"},
+		{repoPropertyFlag, "=production"},
+		{repoPropertyFlag, "environment="},
+		{repoPropertyFlag, ""},
+		{repoPropertyFlag, "environment=production", "--platform", "gitlab"},
+	} {
+		flags := PrintCmd().Flags()
+		require.NoError(t, flags.Parse(args))
+		_, err := getVersionController(flags, true, true)
+		require.ErrorContains(t, err, repoPropertyFlag)
 	}
 }

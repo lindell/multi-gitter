@@ -674,3 +674,61 @@ func Test_NewPullRequest_AutoMerge(t *testing.T) {
 		})
 	}
 }
+
+func TestRepositoryProperties(t *testing.T) {
+	transport := testTransport{pathBodies: map[string]string{
+		"/orgs/acme/repos": `[
+			{"name":"web","full_name":"acme/web","owner":{"login":"acme"},"topics":["service"],
+			 "custom_properties":{"env":"prod","regions":["us","eu"]}},
+			{"full_name":"acme/dev","topics":["service"],"custom_properties":{"env":"dev","regions":["eu"]}},
+			{"full_name":"acme/us","topics":["service"],"custom_properties":{"env":"prod","regions":["us"]}},
+			{"full_name":"acme/missing","topics":["service"],"custom_properties":{}},
+			{"full_name":"acme/unset","topics":["service"],"custom_properties":{"env":"prod","regions":null}},
+			{"full_name":"user/personal","owner":{"login":"user","type":"User"}},
+			{"full_name":"acme/other","custom_properties":{"env":"prod","regions":["eu"]}}
+		]`,
+	}}
+	gh, err := github.New(github.Config{
+		TransportMiddleware: transport.Wrapper,
+		RepoListing: github.RepositoryListing{
+			Organizations: []string{"acme"},
+			Topics:        []string{"service"},
+			Properties:    []github.PropertyFilter{{Name: "env", Value: "prod"}, {Name: "regions", Value: "eu"}},
+		},
+	})
+	require.NoError(t, err)
+	repos, err := gh.GetRepositories(t.Context())
+	require.NoError(t, err)
+	require.Len(t, repos, 1)
+	assert.Equal(t, "acme/web", repos[0].FullName())
+}
+
+func TestRepositoryPropertiesSearch(t *testing.T) {
+	const path = "/repos/acme/web/properties/values"
+	transport := testTransport{pathBodies: map[string]string{
+		"/search/repositories": `{"total_count":1,"items":[{"name":"web","full_name":"acme/web","owner":{"login":"acme","type":"Organization"}}]}`,
+		path:                   `[{"property_name":"regions","value":["us","eu"]}]`,
+	}}
+	gh, err := github.New(github.Config{
+		TransportMiddleware: transport.Wrapper,
+		RepoListing: github.RepositoryListing{
+			RepositorySearch: "org:acme",
+			Properties:       []github.PropertyFilter{{Name: "regions", Value: "eu"}},
+		},
+	})
+	require.NoError(t, err)
+	repos, err := gh.GetRepositories(t.Context())
+	require.NoError(t, err)
+	require.Len(t, repos, 1)
+	assert.Equal(t, "acme/web", repos[0].FullName())
+
+	transport.pathBodies[path] = `[{"property_name":"regions","value":["us"]}]`
+	prs, err := gh.GetPullRequests(t.Context(), "feature")
+	require.NoError(t, err)
+	assert.Empty(t, prs)
+
+	delete(transport.pathBodies, path)
+	repos, err = gh.GetRepositories(t.Context())
+	require.ErrorContains(t, err, "acme/web")
+	assert.Empty(t, repos)
+}

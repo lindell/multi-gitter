@@ -116,8 +116,9 @@ func main() {
 
 // Replace some of the default values in the yaml example with these values
 var yamlExamples = map[string]string{
-	"repo":    "\n  - my-org/js-repo\n  - other-org/python-repo",
-	"project": "\n  - group/project",
+	"repo":          "\n  - my-org/js-repo\n  - other-org/python-repo",
+	"repo-property": "\n  - environment=production",
+	"project":       "\n  - group/project",
 }
 
 var listDefaultRegex = regexp.MustCompile(`^\[(.+)\]$`)
